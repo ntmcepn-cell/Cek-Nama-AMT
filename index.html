@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cek Nama H-1 vs Shipment</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
+<style>
+:root{--bg:#f4f1ea;--card:#fffdf8;--ink:#1c2230;--mut:#5f6675;--line:#d9d3c5;--acc:#d97706;--bad:#b42318;--soft:#fdf3e1}
+@media (prefers-color-scheme:dark){:root{--bg:#141821;--card:#1c212c;--ink:#ece8df;--mut:#9aa1ad;--line:#2f3542;--acc:#f59e0b;--bad:#f97066;--soft:#2a2418;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "IBM Plex Sans",system-ui,sans-serif}
+main{max-width:900px;margin:0 auto;padding:28px 16px 48px}
+h1{font-size:1.6rem;margin:0 0 4px}h1 span{color:var(--acc)}
+.sub{color:var(--mut);margin:0 0 20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+label{font-weight:700;display:block;margin-bottom:6px}
+small{color:var(--mut);display:block;margin-top:6px}
+input[type=file],select{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;margin-top:6px}
+button{font:inherit;font-weight:600;border:0;border-radius:8px;padding:12px 22px;cursor:pointer;background:var(--acc);color:#1c2230;margin-top:16px}
+button:disabled{opacity:.45;cursor:not-allowed}
+.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-top:20px}
+.sum div{background:var(--soft);border-left:4px solid var(--acc);border-radius:8px;padding:10px 14px}
+.sum b{display:block;font:600 1.8rem "IBM Plex Mono",monospace}
+.sum .tot{border-color:var(--bad)}
+#msg{margin-top:12px;color:var(--bad);font-weight:600}
+</style></head><body><main>
+<h1>Cek Nama <span>H-1</span> vs <span>Shipment</span></h1>
+<p class="sub">Upload file Plan H-1 dan file Shipment, klik Proses, lalu download hasilnya (Plan H-1 Akhir, Rekap, Cek AMT). Data diproses di komputer Anda sendiri, tidak dikirim ke mana pun.</p>
+<div class="grid">
+<div class="card"><label>1. File Plan H-1</label><input type="file" id="fH" accept=".xlsx,.xls,.xlsm"><select id="sH"></select><small>Kolom AMT 1 dan AMT 2 dicari otomatis dari header.</small></div>
+<div class="card"><label>2. File Shipment</label><input type="file" id="fS" accept=".xlsx,.xls,.xlsm"><select id="sS"></select><small>Kolom Supir aktual dan Kernet aktual dicari otomatis dari header.</small></div>
+</div>
+<button id="go" disabled>Proses &amp; Download Hasil</button>
+<div id="msg"></div><div id="out"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id), wbs={};
+const norm=s=>String(s).replace(/\u00a0/g,'').replace(/\s+/g,'').toUpperCase();
+const nip=s=>{const m=norm(s),i=m.indexOf('[');return i<0?'':m.slice(i+1).split(/[\/\]]/)[0]};
+const txt=v=>v==null?'':String(v).trim();
+function load(f,sel,key,pref){
+  const r=new FileReader();
+  r.onload=e=>{const wb=XLSX.read(e.target.result,{type:'array',cellDates:true});wbs[key]=wb;
+    sel.innerHTML=wb.SheetNames.map(n=>`<option>${n.replace(/</g,'&lt;')}</option>`).join('');
+    const d=wb.SheetNames.find(n=>pref.test(n));if(d)sel.value=d;
+    $('go').disabled=!(wbs.H&&wbs.S)};
+  r.readAsArrayBuffer(f);
+}
+$('fH').onchange=e=>load(e.target.files[0],$('sH'),'H',/h-?1/i);
+$('fS').onchange=e=>load(e.target.files[0],$('sS'),'S',/ship/i);
+function rows(key,sel){return XLSX.utils.sheet_to_json(wbs[key].Sheets[sel.value],{header:1,raw:true,defval:''})}
+function findHdr(R,pats,def){
+  for(let i=0;i<Math.min(R.length,10);i++){const idx=pats.map(p=>R[i].findIndex(c=>p.test(txt(c))));if(idx.every(x=>x>=0))return[i,idx]}
+  return[0,def];
+}
+const HDR={font:{bold:true,color:{rgb:'FFFFFF'}},fill:{fgColor:{rgb:'1F4E78'}}};
+const YEL={fill:{fgColor:{rgb:'FFEB9C'}}},RED={fill:{fgColor:{rgb:'FFC7CE'}}},GRN={fill:{fgColor:{rgb:'C6EFCE'}}};
+function sheet(aoa,styles,widths){
+  const ws=XLSX.utils.aoa_to_sheet(aoa,{cellDates:true});
+  for(const[r,c,s]of styles){const a=XLSX.utils.encode_cell({r,c});if(!ws[a])ws[a]={t:'s',v:''};ws[a].s=s}
+  ws['!cols']=widths.map(w=>({wch:w}));return ws;
+}
+$('go').onclick=()=>{try{
+  $('msg').textContent='';
+  const H=rows('H',$('sH')),S=rows('S',$('sS'));
+  const[hh,[c1,c2]]=findHdr(H,[/amt\s*1/i,/amt\s*2/i],[1,2]);
+  const[hs,[cs,ck]]=findHdr(S,[/supir/i,/kernet/i],[3,4]);
+  const ship=[];for(const r of S.slice(hs+1))for(const c of[cs,ck]){const v=txt(r[c]);if(v&&!ship.includes(v))ship.push(v)}
+  const byNip=new Map(),byName=new Map();
+  for(const s of ship){const n=nip(s);if(n&&!byNip.has(n))byNip.set(n,s);if(!byName.has(norm(s)))byName.set(norm(s),s)}
+  // Plan H-1 Akhir
+  const W=Math.max(...H.map(r=>r.length),c2+1), nc1=W+1, nc2=W+2;
+  const plan=[],pst=[],hNip=new Set(),hName=new Set(),cek=[],seen=new Set(),onNo=[];let adj=0;
+  H.forEach((r,i)=>{
+    const row=r.slice();while(row.length<W)row.push('');row.push('','','');
+    if(i<hh){plan.push(row);return}
+    if(i===hh){row[nc1]='Note AMT 1';row[nc2]='Note AMT 2';plan.push(row);for(let c=0;c<=nc2;c++)if(c!==W)pst.push([i,c,HDR]);return}
+    [[c1,nc1],[c2,nc2]].forEach(([c,nc])=>{
+      const v=txt(r[c]);if(!v)return;
+      const n=nip(v);if(n)hNip.add(n);hName.add(norm(v));
+      const hit=n?byNip.get(n):byName.get(norm(v));
+      let st;
+      if(!hit){row[nc]='Tidak ada di Shipment';pst.push([i,c,RED],[i,nc,RED]);st='On - No Shipment: tidak ada';if(!onNo.includes(v))onNo.push(v)}
+      else if(hit.trim()!==v){row[c]=hit;row[nc]='Disesuaikan (H-1: '+v+')';pst.push([i,c,YEL],[i,nc,YEL]);adj++;st='On - No Shipment: beda tulisan'}
+      else st='Sesuai';
+      if(!seen.has(v)){seen.add(v);cek.push([v,hit||'',st])}
+    });
+    plan.push(row);
+  });
+  const offOn=ship.filter(s=>{const n=nip(s);return n?!hNip.has(n):!hName.has(norm(s))});
+  // Cek AMT
+  const nC=Math.max(cek.length,ship.length),ca=[['AMT H-1 (AMT 1 + AMT 2)','Tertulis di Shipment','Status','','AMT Shipment (Supir + Kernet)','Status']],cst=[0,1,2,4,5].map(c=>[0,c,HDR]);
+  for(let i=0;i<nC;i++){const a=cek[i]||['','',''],s=ship[i];const fs=s?(offOn.includes(s)?'Off - On Shipment':'Sesuai'):'';
+    ca.push([...a,'',s||'',fs]);
+    if(a[0])[0,1,2].forEach(c=>cst.push([i+1,c,a[2]==='Sesuai'?GRN:RED]));
+    if(s)[4,5].forEach(c=>cst.push([i+1,c,fs==='Sesuai'?GRN:RED]))}
+  // Rekap
+  const L=Math.max(onNo.length,offOn.length,4),rk=[['NAMA PLAN H-1 AKHIR TIDAK ADA DI SHIPMENT (On - No Shipment)','','NAMA SHIPMENT TIDAK ADA DI H-1 (Off - On Shipment)','','RINGKASAN',''],['Total: '+onNo.length,'','Total: '+offOn.length,'','On - No Shipment',onNo.length]];
+  const sumR=[['Off - On Shipment',offOn.length],['Total ketidaksesuaian',onNo.length+offOn.length],['Nama disesuaikan (info)',adj]];
+  for(let i=0;i<L;i++){const s=sumR[i]||['',''];rk.push([onNo[i]||(i===0?'- (semua ada di Shipment)':''),'',offOn[i]||(i===0?'- (semua ada di H-1)':''),'',...s])}
+  const rst=[[0,0,HDR],[0,2,HDR],[0,4,HDR],[0,5,HDR],[1,0,{font:{bold:true},...YEL}],[1,2,{font:{bold:true},...YEL}],[3,4,{font:{bold:true}}],[3,5,{font:{bold:true}}]];
+  const wb=XLSX.utils.book_new();
+  const pw=Array.from({length:nc2+1},(_,c)=>c===c1||c===c2?38:c===nc1||c===nc2?42:c===W?3:12);
+  XLSX.utils.book_append_sheet(wb,sheet(plan,pst,pw),'Plan H-1 Akhir');
+  XLSX.utils.book_append_sheet(wb,sheet(rk,rst,[55,3,55,3,24,8]),'Rekap');
+  XLSX.utils.book_append_sheet(wb,sheet(ca,cst,[40,40,30,3,40,22]),'Cek AMT');
+  const d=new Date(),tg=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  XLSX.writeFile(wb,'Hasil_Cek_Nama_'+tg+'.xlsx');
+  $('out').innerHTML=`<div class="sum"><div>On - No Shipment<b>${onNo.length}</b></div><div>Off - On Shipment<b>${offOn.length}</b></div><div class="tot">Total ketidaksesuaian<b>${onNo.length+offOn.length}</b></div><div>Nama disesuaikan<b>${adj}</b></div></div>`;
+}catch(err){$('msg').textContent='Gagal memproses: '+err.message}};
+</script></body></html>
